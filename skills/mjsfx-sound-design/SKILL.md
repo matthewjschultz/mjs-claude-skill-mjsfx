@@ -31,8 +31,13 @@ AI** and paste the config into their client, then retry. Everything below assume
 ## Discover before you guess (this matters)
 
 The tools validate against fixed lists. **Read the resources first** instead of guessing names:
-- `list_generators` — the real generator IDs (they are **kebab-case**: `pickup-coin`, `laser-shoot`,
-  `explosion`, `powerup`, `hit-hurt`, `jump`, `blip-select`, `randomize`, `tone`).
+- `list_generators` — the real generator IDs, each with its `engine` (they are **kebab-case**; on `sfxr`:
+  `pickup-coin`, `laser-shoot`, `explosion`, `powerup`, `hit-hurt`, `jump`, `blip-select`, `randomize`,
+  `tone`; on `subtractive`: `subtractive-drip`, `-gunshot`, `-hi-hat`, `-kick`, `-motor`, `-pluck`, `-riser`,
+  `-siren`, `-snare`, `-whoosh`, `-wind`, and `-zap`; on `particle`: `particle-bubbles`, `-explosion`, `-fire`,
+  `-footstep`, `-glass`, `-rain`, `-shimmer`, and `-thunder`; the 14 `fm` ones are under Engines below; write
+  each ID in full). A generator can return a sound with several layers, effects, and LFOs: `describe` it before you
+  edit, because `set_params` changes layer 0 unless you name another.
 - `param_reference` — every `SfxParams` field, its range, and meaning, plus the waveType map.
 - `list_effects` — each effect's params with their **type, range, unit, and default** (e.g. delay
   `timeMs` is in ms over 1–1000, phaser `stages` is an int 2–12). Read it before setting effect params.
@@ -112,9 +117,9 @@ the character.** The "why" matters more than exact numbers — explain it as you
 
 Direction of pitch is near-universal grammar: **up = positive/reward, down = damage/loss.**
 
-## Engines: sfxr, Subtractive, and Particle
+## Engines: sfxr, Subtractive, Particle, and FM
 
-Every layer has ONE source engine: `sfxr` (the default; everything above), `subtractive`, or `particle`. Choose it
+Every layer has ONE source engine: `sfxr` (the default; everything above), `subtractive`, `particle`, or `fm`. Choose it
 when the layer is created: `blank_sound(engine: "subtractive")` or `random_sound(engine: "subtractive")`.
 A layer's engine is fixed once the layer exists, and there is no tool that changes it. To mix engines,
 add layers (`compose` keeps each input layer's engine).
@@ -205,6 +210,51 @@ by the `render_wav` peak:
 Every param is an LFO target. The burst's own keys are read once at the start of a render, and the tone's keys
 are read per particle, so an LFO on `cutoff` sweeps across the burst. `apply_formula` seeds from a Particle
 layer only when its tone has a pitch.
+
+**FM: bells, clangs, rumbles, and zaps.** Start from a generator when one fits: `fm-tower-bell`, `fm-chime`, `fm-gong`,
+`fm-clang`, `fm-wood-block`, `fm-boing`, `fm-telephone`, `fm-alarm`, `fm-laser`, `fm-charge`, `fm-teleport`, `fm-robot`,
+`fm-growl`, or `fm-rumble`. From scratch, `blank_sound(engine: "fm")` plays four operators wired by one of ten
+`algorithm` values (0 to 9; the app numbers them 1 to 10). A carrier is heard; a modulator bends the phase of the
+operators it feeds, so its `Level` sets how bright they get. Each operator `op1` to `op4` has `Ratio` (0.25 to 32, a multiple
+of `frequency`), `Fixed` (1 plays `FixedHz` instead and ignores `frequency` and the sweep), `Detune` (cents), `Level` (dB:
+-96 is OFF, up to +12; a carrier plays at most 0), `Shape` (0 to 8: sine, half sine, rectified sine, quarter sine, sine
+burst, rectified burst, square, spike, noise), `Feedback` (dB, -48 is OFF), and its own envelope: `Attack`, `Decay1`,
+`Sustain` (dB), `Decay2`, and `Release`. Every envelope time is the time to fall 60 dB; a `Decay` of 100 holds. `gate` (0 to
+10 s) is the key-off time. The sound lasts `gate` plus the longest carrier `Release`, up to 10 s. If every carrier fades to
+60 dB below the loudest carrier's `Level` before `gate`, the release time is added from that point instead. A carrier with a
+lower `Level` adds less of its release. The defaults are a bright attack that collapses to a sine: algorithm 0, operator 4
+the carrier at 0 dB, operator 3 modulating it at -12 dB.
+
+Which operators feed which (`1>2` means operator 1 modulates operator 2):
+
+| `algorithm` | Wiring | Carriers |
+|---|---|---|
+| 0 | 1>2>3>4 | 4 |
+| 1 | 1>3, 2>3, 3>4 | 4 |
+| 2 | 1>4, 2>3>4 | 4 |
+| 3 | 1>2>4, 3>4 | 4 |
+| 4 | 1>2, 3>4 | 2, 4 |
+| 5 | 1>2, 1>3, 1>4 | 2, 3, 4 |
+| 6 | 1>2 | 2, 3, 4 |
+| 7 | none | 1, 2, 3, 4 |
+| 8 | 2>3>4 | 1, 4 |
+| 9 | 2>3 | 1, 3, 4 |
+
+- **Bell or chime**: a modulator with a non-integer `Ratio` (1.4, 2.76) at a moderate `Level`, and a carrier `Release` of
+  a second or more. Inharmonic ratios give the metal; a whole-number ratio gives a plain bright tone.
+- **Clang**: a modulator with `Fixed` 1 and a `FixedHz` that does not follow the pitch, plus `Feedback` on it. Fixed
+  operators do not move with `frequency` or a sweep.
+- **Rumble or explosion**: a modulator with `Shape` 8 (noise) at a high `Level`, a low `frequency`, and a long carrier
+  `Release`. `Grain` (new noise values per cycle) sets how coarse the noise is; `seed` (0 to 999) picks which noise.
+- **Zap or laser**: `sweepOn` 1 with `frequencyEnd` well below `frequency` and a short `sweepTime`, or an LFO on a
+  modulator's `Level`.
+`grid` 1 snaps levels, feedback, ratios, and envelope times to the hardware register steps, which is the coarse, stepped
+FM sound; `nativeRate` 1 runs the operators at the hardware sample rate. Every param is an LFO target, and the sustain and
+envelope times are read every sample, so an LFO on `op3Decay1` moves within the sound. `gate` and the releases are read
+once at the start of a render. `apply_formula` seeds from an FM layer's heard pitch, which is `frequency` times a
+multiplier from the sounding operators' ratios, and with the `inherit` and `sine` timbres its new layers use the FM engine; a layer with only fixed or noise
+carriers has no pitch to seed from. Judge by ear and by the `render_wav` peak: the starting points above are shapes, not
+tuned patches. The generators are tuned.
 
 **Formulas and modulation.** `apply_formula` works on a Subtractive seed (it needs a layer with a
 pitch). It seeds from `frequency`, and it transposes `frequency` and `frequencyEnd` together, so a sweep
